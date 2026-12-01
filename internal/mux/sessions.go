@@ -25,8 +25,9 @@ func InboxAddress(root, threadID string) string {
 	return peers.Address(filepath.Join(root, "inbox", threadID+".sock"))
 }
 
-// Sessions lists the conversations an agent can message: the most recently
-// updated Codex chats and every live Claude Code session, filtered by query.
+// Sessions lists the conversations an agent can reach: the most recently
+// updated Codex chats, every live Claude Code session, and the Grok Bot bots
+// this Mac has cached (read only), filtered by query.
 func (m *Multiplexer) Sessions(ctx context.Context, query string, limit int) []peers.Session {
 	var sessions []peers.Session
 	for _, thread := range m.recentThreads(ctx, query, limit) {
@@ -42,7 +43,7 @@ func (m *Multiplexer) Sessions(ctx context.Context, query string, limit int) []p
 		}
 		sessions = append(sessions, peers.Session{Address: address, Name: threadName(thread), Kind: "codex", Status: threadStatus(thread), CWD: cwd, UpdatedAt: updated})
 	}
-	for _, session := range peers.ClaudeSessions() {
+	for _, session := range append(peers.ClaudeSessions(), peers.GrokBotSessions()...) {
 		if sessionMatches(session, query) {
 			sessions = append(sessions, session)
 		}
@@ -75,6 +76,9 @@ func (m *Multiplexer) SendMessage(ctx context.Context, to, from, mode, message s
 	if err != nil {
 		return "", err
 	}
+	if peers.IsGrokBot(address) {
+		return "", fmt.Errorf("Grok Bot keeps its chats on its server, so %s can be read but not messaged from here", address)
+	}
 	var name string
 	if threadID, ok := m.inboxThread(from); ok {
 		if _, err := m.openInbox(threadID); err != nil {
@@ -101,6 +105,9 @@ func (m *Multiplexer) ReadSession(ctx context.Context, session string, limit int
 	address, err := m.resolveSession(ctx, session)
 	if err != nil {
 		return nil, err
+	}
+	if peers.IsGrokBot(address) {
+		return peers.GrokBotTranscript(address, limit)
 	}
 	threadID, ok := m.inboxThread(address)
 	if !ok {
@@ -155,7 +162,7 @@ func (m *Multiplexer) ReadSession(ctx context.Context, session string, limit int
 // resolveSession turns a session name into its address; an address is
 // returned as given.
 func (m *Multiplexer) resolveSession(ctx context.Context, session string) (string, error) {
-	if strings.HasPrefix(session, "uds:") {
+	if strings.HasPrefix(session, "uds:") || peers.IsGrokBot(session) {
 		return session, nil
 	}
 	var exact, matches []string

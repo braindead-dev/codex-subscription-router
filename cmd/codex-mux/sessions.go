@@ -22,8 +22,8 @@ import (
 var sessionTools = []map[string]any{
 	{
 		"name": "list_sessions",
-		"description": "List messageable conversations, newest activity first: recent Codex chats and every live Claude Code " +
-			"session. Search matches Claude title, working directory, opening request, and recent conversation text. Pass an address or unique search match to send_message or read_session.",
+		"description": "List conversations, newest activity first: recent Codex chats, every live Claude Code " +
+			"session, and the Grok Bot bots this Mac has cached (read only). Search matches Claude title, working directory, opening request, and recent conversation text. Pass an address or unique search match to send_message or read_session.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -50,7 +50,7 @@ var sessionTools = []map[string]any{
 	},
 	{
 		"name":        "read_session",
-		"description": "Read the latest messages of a Codex chat or Claude Code session: user and assistant text, oldest first.",
+		"description": "Read the latest messages of a Codex chat, Claude Code session, or cached Grok Bot bot: user and assistant text, oldest first.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{

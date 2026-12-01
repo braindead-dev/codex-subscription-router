@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/); versioning:
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-11-30
+
+### Added
+
+- `list_sessions` and `read_session` include the Grok Bot bots this Mac has
+  cached, read from the Grok Bot app's local copies of its chats. They are read
+  only: Grok Bot keeps its chats on its server, so `send_message` refuses them.
+
 ### Improved
 
 - Sort messageable sessions by recent activity and find Claude conversations by
@@ -628,7 +636,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/); versioning:
 - Loopback-only, token-authenticated diagnostic UI states.
 - Source-only CI, draft release automation, security documentation, and smoke tests.
 
-[Unreleased]: https://github.com/braindead-dev/codex-subscription-router/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/braindead-dev/codex-subscription-router/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/braindead-dev/codex-subscription-router/releases/tag/v0.31.0
 [0.30.0]: https://github.com/braindead-dev/codex-subscription-router/releases/tag/v0.30.0
 [0.29.0]: https://github.com/braindead-dev/codex-subscription-router/releases/tag/v0.29.0
 [0.28.2]: https://github.com/braindead-dev/codex-subscription-router/releases/tag/v0.28.2
