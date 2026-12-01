@@ -76,9 +76,6 @@ func (m *Multiplexer) SendMessage(ctx context.Context, to, from, mode, message s
 	if err != nil {
 		return "", err
 	}
-	if peers.IsGrokBot(address) {
-		return "", fmt.Errorf("Grok Bot keeps its chats on its server, so %s can be read but not messaged from here", address)
-	}
 	var name string
 	if threadID, ok := m.inboxThread(from); ok {
 		if _, err := m.openInbox(threadID); err != nil {
@@ -87,6 +84,12 @@ func (m *Multiplexer) SendMessage(ctx context.Context, to, from, mode, message s
 		name = "Codex: " + m.threadName(ctx, threadID)
 	} else if claude := peers.ClaudeSessionName(from); claude != "" {
 		name = "Claude: " + claude
+	}
+	if peers.IsGrokBot(address) {
+		if name != "" {
+			message = "From " + name + ":\n\n" + message
+		}
+		return address, peers.GrokBotSend(address, message)
 	}
 	content := peers.Envelope(from, name, mode, message)
 	if threadID, ok := m.inboxThread(address); ok {

@@ -37,7 +37,8 @@ which is archived.
 - **Agents that talk to each other** — Codex chats and Claude Code sessions on
   this Mac list, read, and message one another through the `sessions` MCP
   server; a message starts a turn in the chat that receives it. Grok Bot bots
-  the Grok Bot app has cached can be listed and read, not messaged.
+  the Grok Bot app has cached can be listed, read, and messaged; a message
+  reaches the bot through the Grok Bot app's own backend.
 - **Independent app** — its own bundle ID, desktop profile, and signed
   Computer Use helper, so it coexists with the official app and holds its own
   macOS privacy grants.

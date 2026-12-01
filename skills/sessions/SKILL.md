@@ -32,8 +32,11 @@ never approves anything the user has not allowed, and you never ask another
 session to do what your own permissions block.
 
 Grok Bot bots (`grokbot:…` addresses) are listed too, from the copies the Grok
-Bot app keeps of chats it has opened. They can be read but not messaged, and a
-bot whose chat was never opened on this Mac has no copy to read.
+Bot app keeps of chats it has opened. Any listed bot can be messaged; the
+message reaches it through the Grok Bot app's own backend, so the app must be
+signed in on this Mac. Reading a bot needs its chat to have been opened on this
+Mac at least once; a bot whose chat was never opened has no cached copy to
+read, but can still be messaged.
 
 A Claude session that skips permission prompts holds messages from a Codex
 chat that is not in full access until its user approves them.

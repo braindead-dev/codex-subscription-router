@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/); versioning:
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-01
+
+### Added
+
+- `send_message` delivers to a Grok Bot bot. The message reaches the bot as a
+  user turn through the Grok Bot app's own backend call, using the app's live
+  access token and rebuilt request checksum, so the signed-in app must be
+  running; no part of its window is touched. This lifts the 0.31.0 limitation
+  that Grok Bot bots could be read but not messaged.
+
 ## [0.31.0] - 2026-11-30
 
 ### Added

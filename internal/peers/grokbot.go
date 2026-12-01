@@ -1,13 +1,26 @@
 package peers
 
 import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha1"
 	"encoding/base32"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Grok Bot keeps each chat on its server. The desktop app caches the bot list
@@ -16,8 +29,7 @@ import (
 // "sand.client.slice.account.<account>.transcript.replicas.<bot id>".
 const grokBotPrefix = "grokbot:"
 
-// GrokBotSessions lists the Grok Bot bots this Mac has cached. They can be
-// read, not messaged.
+// GrokBotSessions lists the Grok Bot bots this Mac has cached.
 func GrokBotSessions() []Session {
 	return grokBotSessions(grokBotDirectory())
 }
@@ -174,4 +186,154 @@ func grokBotTranscript(directory, address string, limit int) ([]Message, error) 
 		messages = messages[len(messages)-limit:]
 	}
 	return messages, nil
+}
+
+// GrokBotSend posts text to the Grok Bot bot at address through the same
+// backend call the desktop app makes, so the bot receives it as a user
+// message. The app's own access token is read from its secret store (the
+// running app keeps it fresh) and the backend's request checksum is rebuilt
+// from the app's machine id; no part of the app's window is touched.
+func GrokBotSend(address, text string) error {
+	id, ok := strings.CutPrefix(address, grokBotPrefix)
+	if !ok || id == "" {
+		return fmt.Errorf("%q is not a Grok Bot address", address)
+	}
+	key, err := grokBotStorageKey()
+	if err != nil {
+		return err
+	}
+	machineID, token, err := grokBotCredentials(key)
+	if err != nil {
+		return err
+	}
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		return err
+	}
+	body, err := json.Marshal(map[string]string{
+		"agentId":   id,
+		"messageId": hex.EncodeToString(nonce),
+		"text":      text,
+		"sentAtMs":  strconv.FormatInt(time.Now().UnixMilli(), 10),
+	})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, "https://api2.cursor.sh/aiserver.v1.GrokBotService/SendGrokBotUserMessage", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("authorization", "Bearer "+token)
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set("connect-protocol-version", "1")
+	req.Header.Set("x-cursor-checksum", grokBotChecksum(machineID))
+	req.Header.Set("x-ghost-mode", "false")
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return fmt.Errorf("send to Grok Bot: %w", err)
+	}
+	defer resp.Body.Close()
+	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Grok Bot refused the message (%d): %s", resp.StatusCode, strings.TrimSpace(string(payload)))
+	}
+	var result struct {
+		Dispatched bool `json:"dispatched"`
+	}
+	if json.Unmarshal(payload, &result) == nil && !result.Dispatched {
+		return fmt.Errorf("Grok Bot did not dispatch the message: %s", strings.TrimSpace(string(payload)))
+	}
+	return nil
+}
+
+// grokBotStorageKey derives the AES key the Grok Bot app uses for its secret
+// store from the key it keeps in the login keychain.
+func grokBotStorageKey() ([]byte, error) {
+	out, err := exec.Command("security", "find-generic-password", "-s", "Grok Bot Safe Storage", "-a", "Grok Bot Key", "-w").Output()
+	if err != nil {
+		return nil, fmt.Errorf("read the Grok Bot keychain key (open the Grok Bot app at least once): %w", err)
+	}
+	return pbkdf2.Key(sha1.New, strings.TrimSpace(string(out)), []byte("saltysalt"), 1003, 16)
+}
+
+// grokBotCredentials reads the app's current machine id and active-account
+// access token from sand-secrets.json.
+func grokBotCredentials(key []byte) (machineID, token string, err error) {
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(grokBotDirectory()), "sand-secrets.json"))
+	if err != nil {
+		return "", "", fmt.Errorf("read Grok Bot secrets: %w", err)
+	}
+	var secrets struct {
+		MachineID string `json:"cursor-machine-id"`
+		Accounts  string `json:"cursor-accounts"`
+	}
+	if err := json.Unmarshal(data, &secrets); err != nil {
+		return "", "", err
+	}
+	machineID, err = grokBotDecrypt(secrets.MachineID, key)
+	if err != nil {
+		return "", "", fmt.Errorf("decrypt Grok Bot machine id: %w", err)
+	}
+	var accounts struct {
+		Active   string `json:"active"`
+		Accounts map[string]struct {
+			AccessToken string `json:"cursor-access-token"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal([]byte(secrets.Accounts), &accounts); err != nil {
+		return "", "", fmt.Errorf("parse Grok Bot accounts: %w", err)
+	}
+	account, ok := accounts.Accounts[accounts.Active]
+	if !ok {
+		return "", "", fmt.Errorf("no signed-in Grok Bot account")
+	}
+	token, err = grokBotDecrypt(account.AccessToken, key)
+	if err != nil {
+		return "", "", fmt.Errorf("decrypt Grok Bot access token: %w", err)
+	}
+	return machineID, token, nil
+}
+
+// grokBotDecrypt returns the plaintext of a stored secret, whether it is tagged
+// plaintext or is an Electron safeStorage ("v10") blob encrypted with key.
+func grokBotDecrypt(value string, key []byte) (string, error) {
+	if plain, ok := strings.CutPrefix(value, "plaintext:v1:"); ok {
+		return plain, nil
+	}
+	value = strings.TrimPrefix(value, "scoped:v1:")
+	blob, err := base64.StdEncoding.DecodeString(value)
+	if err != nil {
+		return "", err
+	}
+	if len(blob) < 3+aes.BlockSize || string(blob[:3]) != "v10" {
+		return "", fmt.Errorf("not a safeStorage blob")
+	}
+	ciphertext := blob[3:]
+	if len(ciphertext)%aes.BlockSize != 0 {
+		return "", fmt.Errorf("truncated safeStorage blob")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	plaintext := make([]byte, len(ciphertext))
+	cipher.NewCBCDecrypter(block, bytes.Repeat([]byte{' '}, aes.BlockSize)).CryptBlocks(plaintext, ciphertext)
+	pad := int(plaintext[len(plaintext)-1])
+	if pad <= 0 || pad > aes.BlockSize || pad > len(plaintext) {
+		return "", fmt.Errorf("bad safeStorage padding")
+	}
+	return string(plaintext[:len(plaintext)-pad]), nil
+}
+
+// grokBotChecksum rebuilds the x-cursor-checksum the backend expects: an
+// obfuscated six-byte timestamp, base64url, followed by the machine id.
+func grokBotChecksum(machineID string) string {
+	t := time.Now().UnixMilli() / 1_000_000
+	stamp := []byte{byte(t >> 40), byte(t >> 32), byte(t >> 24), byte(t >> 16), byte(t >> 8), byte(t)}
+	seed := byte(165)
+	for i := range stamp {
+		stamp[i] = (stamp[i] ^ seed) + byte(i)
+		seed = stamp[i]
+	}
+	return base64.RawURLEncoding.EncodeToString(stamp) + machineID
 }
