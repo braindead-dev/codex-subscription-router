@@ -97,8 +97,8 @@ func (m *Multiplexer) SendMessage(ctx context.Context, to, from, mode, message s
 		name = "Codex: " + m.threadName(ctx, threadID)
 	} else if claude := peers.ClaudeSessionName(from); claude != "" {
 		name = "Claude: " + claude
-	} else if peers.IsAntigravity(from) {
-		name = "Antigravity: " + peers.AntigravityTitle(from)
+	} else if title := peers.AntigravityTitle(from); title != "" {
+		name = "Antigravity: " + title
 	}
 	content := peers.Envelope(from, name, mode, message)
 	if threadID, ok := m.inboxThread(address); ok {

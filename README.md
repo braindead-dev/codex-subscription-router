@@ -172,8 +172,8 @@ it. A message to one an agy process has open waits in
 adds it as a user turn. Installing does not register anything with agy, since
 agy reloads its configuration in every running session. To let agy sessions
 receive live messages and reply, create the plugin
-`~/.gemini/config/plugins/sessions/` by hand. agy splits a hook command at
-spaces and ignores quotes, so first link the router's `codex` to a path without
+`~/.gemini/config/plugins/sessions/` by hand. agy does not honor shell
+quoting in a hook command, so first link the router's `codex` to a path without
 spaces:
 
 ```sh
