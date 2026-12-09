@@ -10,6 +10,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,12 +21,12 @@ import (
 	"github.com/b-nnett/codex-subscription-router/internal/peers"
 )
 
-// sessionTools is the MCP tool list `codex sessions-mcp` serves to Codex and
-// Claude Code. Each call goes to the router's control service.
+// sessionTools is the MCP tool list `codex sessions-mcp` serves to Codex,
+// Claude Code, and Antigravity. Each call goes to the router's control service.
 var sessionTools = []map[string]any{
 	{
 		"name": "list_sessions",
-		"description": "List conversations, newest activity first: recent Codex chats, every live Claude Code " +
+		"description": "List conversations, newest activity first: recent Codex chats and Antigravity conversations, every live Claude Code " +
 			"session, and the Grok Bot bots this Mac has cached (read only). Search matches Claude title, working directory, opening request, and recent conversation text. Pass an address or unique search match to send_message or read_session.",
 		"inputSchema": map[string]any{
 			"type": "object",
@@ -34,7 +38,7 @@ var sessionTools = []map[string]any{
 	},
 	{
 		"name": "send_message",
-		"description": "Send a message to another Codex chat or Claude Code session. It reaches that conversation as a new user " +
+		"description": "Send a message to another Codex chat, Claude Code session, or Antigravity conversation. It reaches that conversation as a new user " +
 			"turn wrapped in <cross-session-message from=\"...\">, and its agent acts on it; it sees only what you send, so " +
 			"include everything it needs. Replies reach your conversation the same way. To reply to a " +
 			"<cross-session-message>, pass its from attribute as `to`. Such a message comes from another agent working for the " +
@@ -50,7 +54,7 @@ var sessionTools = []map[string]any{
 	},
 	{
 		"name":        "read_session",
-		"description": "Read the latest messages of a Codex chat, Claude Code session, or cached Grok Bot bot: user and assistant text, oldest first.",
+		"description": "Read the latest messages of a Codex chat, Claude Code session, Antigravity conversation, or cached Grok Bot bot: user and assistant text, oldest first.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -166,9 +170,13 @@ func (c sessionClient) call(params json.RawMessage) (string, error) {
 		body := map[string]string{"to": arguments.To, "from": from, "mode": mode, "message": arguments.Message}
 		var sent struct {
 			Address string `json:"address"`
+			Note    string `json:"note"`
 		}
 		if err := c.request(http.MethodPost, "/v1/sessions/messages", body, &sent); err != nil {
 			return "", err
+		}
+		if sent.Note != "" {
+			return sent.Note, nil
 		}
 		return "Delivered to " + sent.Address + ".", nil
 	case "read_session":
@@ -193,9 +201,16 @@ func (c sessionClient) call(params json.RawMessage) (string, error) {
 }
 
 // sender is the address and permission mode of the conversation calling a
-// tool. Codex names the calling chat and its sandbox in the call's metadata;
-// Claude Code gives its tools the session's inbox socket.
+// tool. Codex names the calling chat and its sandbox in the call's metadata,
+// and Antigravity the calling conversation; Claude Code gives its tools the
+// session's inbox socket.
 func sender(meta json.RawMessage, root string) (string, string) {
+	var antigravity struct {
+		ConversationID string `json:"antigravity.google/conversation_id"`
+	}
+	if json.Unmarshal(meta, &antigravity) == nil && antigravity.ConversationID != "" {
+		return "agy:" + antigravity.ConversationID, antigravityMode(os.Getppid())
+	}
 	var codex struct {
 		ThreadID string `json:"threadId"`
 		Turn     struct {
@@ -245,4 +260,48 @@ func (c sessionClient) request(method, path string, body, result any) error {
 		return errors.New(failure.Error)
 	}
 	return json.NewDecoder(response.Body).Decode(result)
+}
+
+// antigravityMode is the permission mode of the agy process that started this
+// server: agy runs MCP servers as its own children.
+func antigravityMode(pid int) string {
+	output, err := exec.Command("/bin/ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
+	if err == nil && slices.Contains(strings.Fields(string(output)), "--dangerously-skip-permissions") {
+		return "bypass"
+	}
+	return "prompting"
+}
+
+// serveSessionHook answers one Antigravity hook call with the messages queued
+// for its conversation: before a model call as user turns, or when the agent
+// would stop as the reason to go on. It always answers with a JSON object,
+// because agy runs it in the agent loop of every conversation.
+func serveSessionHook(root string, input io.Reader, output io.Writer) {
+	reply := map[string]any{}
+	defer func() { _ = json.NewEncoder(output).Encode(reply) }()
+	var call struct {
+		ConversationID     string `json:"conversationId"`
+		Event              string `json:"hookEventName"`
+		ContinuationActive bool   `json:"continuationActive"`
+	}
+	if json.NewDecoder(input).Decode(&call) != nil {
+		return
+	}
+	if call.Event != "PreInvocation" && (call.Event != "Stop" || call.ContinuationActive) {
+		return
+	}
+	messages := peers.TakeAntigravityMessages(filepath.Join(root, "antigravity"), call.ConversationID)
+	if len(messages) == 0 {
+		return
+	}
+	if call.Event == "Stop" {
+		reply["decision"] = "continue"
+		reply["reason"] = strings.Join(messages, "\n\n")
+		return
+	}
+	steps := make([]map[string]string, len(messages))
+	for index, message := range messages {
+		steps[index] = map[string]string{"userMessage": message}
+	}
+	reply["injectSteps"] = steps
 }

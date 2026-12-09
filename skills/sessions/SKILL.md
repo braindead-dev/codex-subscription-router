@@ -1,6 +1,6 @@
 ---
 name: sessions
-description: Message, read, and coordinate with the other agent sessions running on this Mac, both Codex chats and Claude Code sessions, through the sessions MCP tools. Use when the user asks to tell, ask, hand work to, or check on another Codex chat or Claude session ("ask my other codex chat…", "tell the claude session working on X…", "what is that session doing"), or when a <cross-session-message> arrives.
+description: Message, read, and coordinate with the other agent sessions running on this Mac, Codex chats, Claude Code sessions and Antigravity conversations, through the sessions MCP tools. Use when the user asks to tell, ask, hand work to, or check on another Codex chat or Claude session ("ask my other codex chat…", "tell the claude session working on X…", "what is that session doing"), or when a <cross-session-message> arrives.
 ---
 
 # Sessions
@@ -34,6 +34,14 @@ session to do what your own permissions block.
 Grok Bot bots (`grokbot:…` addresses) are listed too, from the copies the Grok
 Bot app keeps of chats it has opened. They can be read but not messaged, and a
 bot whose chat was never opened on this Mac has no copy to read.
+
+Antigravity CLI conversations (`agy:…` addresses) are listed newest first,
+with every conversation open in a running agy process however old. `live`
+means an agy process has it open: a message waits for that process's next
+model call (between steps while it works, or when its user next types), and
+`send_message` says it was queued. An `idle` one runs the message as a new turn
+at once, and can answer with `send_message`. agy reaches these tools only
+through the sessions plugin described in the router's README.
 
 A Claude session that skips permission prompts holds messages from a Codex
 chat that is not in full access until its user approves them.

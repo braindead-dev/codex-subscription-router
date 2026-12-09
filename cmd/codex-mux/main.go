@@ -31,6 +31,15 @@ const defaultControlPort = 48123
 // read.
 const startupHandoff = 10 * time.Second
 
+// muxRoot is where the router keeps its state.
+func muxRoot() string {
+	if root := os.Getenv("CODEX_MUX_HOME"); root != "" {
+		return root
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".codex-mux")
+}
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "codex-mux: %v\n", err)
@@ -39,15 +48,16 @@ func main() {
 }
 
 func run() error {
+	args := os.Args[1:]
+	if len(args) == 1 && args[0] == "sessions-hook" {
+		serveSessionHook(muxRoot(), os.Stdin, os.Stdout)
+		return nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
 	}
-	root := os.Getenv("CODEX_MUX_HOME")
-	if root == "" {
-		root = filepath.Join(home, ".codex-mux")
-	}
-	args := os.Args[1:]
+	root := muxRoot()
 	if len(args) == 1 && args[0] == "sessions-mcp" {
 		return serveSessionTools(root)
 	}

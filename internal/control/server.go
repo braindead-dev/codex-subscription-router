@@ -237,12 +237,12 @@ func (s *Server) sessionMessages(response http.ResponseWriter, request *http.Req
 			writeJSON(response, http.StatusBadRequest, map[string]any{"error": "to and message are required"})
 			return
 		}
-		address, err := s.mux.SendMessage(ctx, input.To, input.From, input.Mode, input.Message)
+		address, note, err := s.mux.SendMessage(ctx, input.To, input.From, input.Mode, input.Message)
 		if err != nil {
 			writeJSON(response, http.StatusBadGateway, map[string]any{"error": err.Error()})
 			return
 		}
-		writeJSON(response, http.StatusOK, map[string]any{"address": address})
+		writeJSON(response, http.StatusOK, map[string]any{"address": address, "note": note})
 	default:
 		methodNotAllowed(response)
 	}

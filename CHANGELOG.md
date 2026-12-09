@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/); versioning:
 
 ## [Unreleased]
 
+### Added
+
+- The sessions tools list, read and message Antigravity CLI conversations
+  (`agy:` addresses). A conversation no agy process has open runs the message
+  as a turn through `agy -p` under its presence lock; an open one receives it
+  before its next model call through the `sessions-hook` command. Calls from
+  agy carry the calling conversation as the sender, so replies come back.
+
 ## [0.31.0] - 2026-11-30
 
 ### Added

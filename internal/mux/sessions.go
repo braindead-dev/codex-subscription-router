@@ -26,8 +26,10 @@ func InboxAddress(root, threadID string) string {
 }
 
 // Sessions lists the conversations an agent can reach: the most recently
-// updated Codex chats, every live Claude Code session, and the Grok Bot bots
-// this Mac has cached (read only), filtered by query.
+// updated Codex chats and Antigravity conversations, every live Claude Code
+// session, and the Grok Bot bots this Mac has cached (read only), filtered by
+// query. An Antigravity conversation open in a running agy process is listed
+// however old it is.
 func (m *Multiplexer) Sessions(ctx context.Context, query string, limit int) []peers.Session {
 	var sessions []peers.Session
 	for _, thread := range m.recentThreads(ctx, query, limit) {
@@ -46,6 +48,13 @@ func (m *Multiplexer) Sessions(ctx context.Context, query string, limit int) []p
 	for _, session := range append(peers.ClaudeSessions(), peers.GrokBotSessions()...) {
 		if sessionMatches(session, query) {
 			sessions = append(sessions, session)
+		}
+	}
+	listed := 0
+	for _, session := range peers.AntigravitySessions() {
+		if sessionMatches(session, query) && (listed < limit || session.Status != "idle") {
+			sessions = append(sessions, session)
+			listed++
 		}
 	}
 	sortSessions(sessions)
@@ -70,33 +79,44 @@ func sessionMatches(session peers.Session, query string) bool {
 }
 
 // SendMessage delivers message to the conversation at to, an address or a
-// session name, from the session at from, whose permission mode is mode.
-func (m *Multiplexer) SendMessage(ctx context.Context, to, from, mode, message string) (string, error) {
-	address, err := m.resolveSession(ctx, to)
+// session name, from the session at from, whose permission mode is mode. A
+// note says when the message waits for the conversation instead.
+func (m *Multiplexer) SendMessage(ctx context.Context, to, from, mode, message string) (address, note string, err error) {
+	address, err = m.resolveSession(ctx, to)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if peers.IsGrokBot(address) {
-		return "", fmt.Errorf("Grok Bot keeps its chats on its server, so %s can be read but not messaged from here", address)
+		return "", "", fmt.Errorf("Grok Bot keeps its chats on its server, so %s can be read but not messaged from here", address)
 	}
 	var name string
 	if threadID, ok := m.inboxThread(from); ok {
 		if _, err := m.openInbox(threadID); err != nil {
-			return "", err
+			return "", "", err
 		}
 		name = "Codex: " + m.threadName(ctx, threadID)
 	} else if claude := peers.ClaudeSessionName(from); claude != "" {
 		name = "Claude: " + claude
+	} else if peers.IsAntigravity(from) {
+		name = "Antigravity: " + peers.AntigravityTitle(from)
 	}
 	content := peers.Envelope(from, name, mode, message)
 	if threadID, ok := m.inboxThread(address); ok {
-		return address, m.deliverToThread(ctx, threadID, content)
+		return address, "", m.deliverToThread(ctx, threadID, content)
+	}
+	if peers.IsAntigravity(address) {
+		queued, err := peers.DeliverToAntigravity(filepath.Join(m.store.Root(), "antigravity"), address, content)
+		if queued {
+			note = "Queued for " + address + ": it is open in a running agy process, which reads the message before its next " +
+				"model call, between steps if it is working or when its user next types."
+		}
+		return address, note, err
 	}
 	socket, ok := peers.Socket(address)
 	if !ok {
-		return "", fmt.Errorf("%q is not a session address", address)
+		return "", "", fmt.Errorf("%q is not a session address", address)
 	}
-	return address, peers.Deliver(socket, from, content)
+	return address, "", peers.Deliver(socket, from, content)
 }
 
 // ReadSession returns the last limit text messages of the conversation at an
@@ -108,6 +128,9 @@ func (m *Multiplexer) ReadSession(ctx context.Context, session string, limit int
 	}
 	if peers.IsGrokBot(address) {
 		return peers.GrokBotTranscript(address, limit)
+	}
+	if peers.IsAntigravity(address) {
+		return peers.AntigravityTranscript(address, limit)
 	}
 	threadID, ok := m.inboxThread(address)
 	if !ok {
@@ -162,7 +185,7 @@ func (m *Multiplexer) ReadSession(ctx context.Context, session string, limit int
 // resolveSession turns a session name into its address; an address is
 // returned as given.
 func (m *Multiplexer) resolveSession(ctx context.Context, session string) (string, error) {
-	if strings.HasPrefix(session, "uds:") || peers.IsGrokBot(session) {
+	if strings.HasPrefix(session, "uds:") || peers.IsGrokBot(session) || peers.IsAntigravity(session) {
 		return session, nil
 	}
 	var exact, matches []string

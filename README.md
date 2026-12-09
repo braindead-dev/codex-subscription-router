@@ -34,9 +34,10 @@ which is archived.
   Apps and MCP connections, and Profile statistics.
 - **Remote control per subscription** — pair a phone or another computer to
   any account, not only Primary.
-- **Agents that talk to each other** — Codex chats and Claude Code sessions on
-  this Mac list, read, and message one another through the `sessions` MCP
-  server; a message starts a turn in the chat that receives it. Grok Bot bots
+- **Agents that talk to each other** — Codex chats, Claude Code sessions and
+  Antigravity CLI conversations on this Mac list, read, and message one another
+  through the `sessions` MCP server; a message starts a turn in the chat that
+  receives it. Grok Bot bots
   the Grok Bot app has cached can be listed and read, not messaged.
 - **Independent app** — its own bundle ID, desktop profile, and signed
   Computer Use helper, so it coexists with the official app and holds its own
@@ -161,6 +162,34 @@ Incoming text messages appear in a compact card labelled with the sending
 session, with native expand and copy controls. The original envelope remains
 available to the agent for replying.
 
+Antigravity CLI (`agy`) conversations are listed too, from
+`~/.gemini/antigravity-cli`, with `agy:<conversation id>` addresses. A message
+to one that no agy process has open runs as a turn through `agy -p`, in the
+conversation's workspace, only when that workspace is trusted in agy; the
+router holds the conversation's presence lock meanwhile so a TUI cannot open
+it. A message to one an agy process has open waits in
+`~/.codex-mux/antigravity` until that process's next model call, when a hook
+adds it as a user turn. Installing does not register anything with agy, since
+agy reloads its configuration in every running session. To let agy sessions
+receive live messages and reply, create the plugin
+`~/.gemini/config/plugins/sessions/` by hand. agy splits a hook command at
+spaces and ignores quotes, so first link the router's `codex` to a path without
+spaces:
+
+```sh
+ln -sf "$HOME/Applications/Codex (router).app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex" ~/.codex-mux/sessions-router
+```
+
+With `ROUTER` standing for that link's full path:
+
+- `plugin.json`: `{"name": "sessions"}`
+- `mcp_config.json`: `{"mcpServers": {"sessions": {"command": "ROUTER", "args": ["sessions-mcp"]}}}`
+- `hooks.json`: `{"sessions": {"PreInvocation": [{"command": "ROUTER sessions-hook"}], "Stop": [{"command": "ROUTER sessions-hook"}]}}`
+
+agy asks before each sessions tool call unless `permissions.allow` in
+`~/.gemini/antigravity-cli/settings.json` lists `mcp(sessions_sessions/*)`.
+Turns the router starts allow that rule for themselves.
+
 ## Updates
 
 The router updates from this repository's published releases, never from
@@ -195,6 +224,7 @@ outside the bundle and are untouched.
 | `~/.codex-mux/state.json` | Accounts and thread ownership |
 | `~/.codex-mux/control-token` | Token for the loopback-only control API |
 | `~/.codex-mux/inbox` | Inbox sockets of Codex chats other sessions message |
+| `~/.codex-mux/antigravity` | Messages waiting for Antigravity conversations an agy process has open |
 | `~/.codex-mux/backups` | Previous builds and recovery copies |
 | `~/.codex-mux/update` | Updater settings, state, staged build, and release sources |
 | `~/Library/Application Support/Codex Subscription Router` | Desktop profile |
