@@ -310,7 +310,11 @@ func deliverToAntigravity(directory, binary, queue, address, content string, wai
 	if !antigravityTrusted(directory, workspace) {
 		return false, fmt.Errorf("%s runs in %q, which is not a trusted Antigravity workspace", address, workspace)
 	}
-	lock, err := os.OpenFile(filepath.Join(directory, "presence", row.ID+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	// The lock file is agy's; the router locks it but never creates or writes it.
+	lock, err := os.Open(filepath.Join(directory, "presence", row.ID+".lock"))
+	if errors.Is(err, os.ErrNotExist) {
+		return true, queueAntigravityMessage(queue, row.ID, content)
+	}
 	if err != nil {
 		return false, err
 	}

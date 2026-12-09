@@ -169,26 +169,32 @@ conversation's workspace, only when that workspace is trusted in agy; the
 router holds the conversation's presence lock meanwhile so a TUI cannot open
 it. A message to one an agy process has open waits in
 `~/.codex-mux/antigravity` until that process's next model call, when a hook
-adds it as a user turn. Installing does not register anything with agy, since
-agy reloads its configuration in every running session. To let agy sessions
-receive live messages and reply, create the plugin
-`~/.gemini/config/plugins/sessions/` by hand. agy does not honor shell
-quoting in a hook command, so first link the router's `codex` to a path without
-spaces:
+adds it as a user turn. The router locks agy's presence file but never
+creates or writes Antigravity's files; a conversation whose lock file agy has
+not made waits for the hook too. Installing does not register anything with
+agy, since agy reloads its configuration in every running session. To let agy
+sessions receive live messages and reply, install a `sessions` plugin with
+agy's own `agy plugin install`. agy does not honor shell quoting in a hook
+command, so first link the router's `codex` to a path without spaces:
 
 ```sh
 ln -sf "$HOME/Applications/Codex (router).app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex" ~/.codex-mux/sessions-router
 ```
 
-With `ROUTER` standing for that link's full path:
+Then stage the plugin in a folder of your own, with `ROUTER` standing for that
+link's full path, and install it:
 
 - `plugin.json`: `{"name": "sessions"}`
 - `mcp_config.json`: `{"mcpServers": {"sessions": {"command": "ROUTER", "args": ["sessions-mcp"]}}}`
 - `hooks.json`: `{"sessions": {"PreInvocation": [{"command": "ROUTER sessions-hook"}], "Stop": [{"command": "ROUTER sessions-hook"}]}}`
 
-agy asks before each sessions tool call unless `permissions.allow` in
-`~/.gemini/antigravity-cli/settings.json` lists `mcp(sessions_sessions/*)`.
-Turns the router starts allow that rule for themselves.
+```sh
+agy plugin install ~/.codex-mux/agy-plugin/sessions
+```
+
+`agy plugin uninstall sessions` removes it. agy asks before each sessions tool
+call; answering "always allow" stops it asking. Turns the router starts allow
+that rule for themselves with `--settings`, which agy never saves.
 
 ## Updates
 

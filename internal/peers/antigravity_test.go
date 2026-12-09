@@ -25,6 +25,11 @@ func antigravityState(t *testing.T, trusted, untrusted string) string {
 	if err := os.MkdirAll(filepath.Join(directory, "presence"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	for _, id := range []string{agyOpen, agyBusy} {
+		if err := os.WriteFile(filepath.Join(directory, "presence", id+".lock"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	schema := `CREATE TABLE conversation_summaries (conversation_id TEXT, title TEXT, preview TEXT, step_count INT,
 		last_modified_time TEXT, workspace_uris TEXT, status TEXT, nesting_depth INT, killed INT);
 	INSERT INTO conversation_summaries VALUES
@@ -46,7 +51,7 @@ func antigravityState(t *testing.T, trusted, untrusted string) string {
 // holdPresence opens a conversation the way a running agy process does.
 func holdPresence(t *testing.T, directory, id string) *os.File {
 	t.Helper()
-	lock, err := os.OpenFile(filepath.Join(directory, "presence", id+".lock"), os.O_RDWR|os.O_CREATE, 0o600)
+	lock, err := os.Open(filepath.Join(directory, "presence", id+".lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +146,24 @@ func TestDeliverToAntigravityRunsIdleTurnsAndQueuesForOpenOnes(t *testing.T) {
 
 	if _, err := deliverToAntigravity(directory, binary, queue, "agy:"+agyClosed, "hi", 10*time.Second); err == nil || !strings.Contains(err.Error(), "not a trusted") {
 		t.Fatalf("delivery into an untrusted workspace = %v", err)
+	}
+	missing := filepath.Join(directory, "presence", agyOpen+".lock")
+	if err := os.Rename(missing, missing+".away"); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(binary + ".args")
+	if queued, err := deliverToAntigravity(directory, binary, queue, "agy:"+agyOpen, "nolock", 10*time.Second); err != nil || !queued {
+		t.Fatalf("delivery without agy's lock file = %v, %v; want queued", queued, err)
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatal("the router created a presence lock file in Antigravity's state")
+	}
+	if _, err := os.Stat(binary + ".args"); err == nil {
+		t.Fatal("print mode ran without the conversation's presence lock")
+	}
+	TakeAntigravityMessages(queue, agyOpen)
+	if err := os.Rename(missing+".away", missing); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho 'conversation not found' >&2\nexit 3\n"), 0o700); err != nil {
 		t.Fatal(err)
