@@ -85,12 +85,25 @@ SUPPORTED_BUILDS = {
 # Counts assumed for a build passed with --allow-untested-source.
 UNTESTED_BUILD = SourceBuild(asar_sha256="")
 
+SUPPORTED_CODEX_RUNTIMES = {
+    ("26.1212.21740", "41015"): (
+        "0.178.0-alpha.5",
+        "3b5d27fa797887349bf144e55dfcd1529edb0aee72f073d0f0ec1afacc7a8b56",
+        ("26605",),
+    ),
+}
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=f"%(prog)s {PROJECT_VERSION}")
     parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE)
     parser.add_argument("--destination", type=Path, default=DEFAULT_DESTINATION)
+    parser.add_argument(
+        "--codex-source", type=Path,
+        help="Use a verified newer Codex runtime from this official ChatGPT app, "
+        "while keeping --source's supported desktop UI.",
+    )
     parser.add_argument(
         "--force",
         action="store_true",
@@ -743,6 +756,33 @@ def codex_cli_app(resources: Path) -> Path:
 
 def codex_entrypoint(resources: Path) -> Path:
     return codex_cli_app(resources) / "Contents" / "MacOS" / "codex"
+
+
+def validated_codex_runtime(source: Path, desktop_build: str) -> tuple[Path, str]:
+    source = source.expanduser().resolve()
+    info = plistlib.loads((source / "Contents" / "Info.plist").read_bytes())
+    key = (info.get("CFBundleShortVersionString"), info.get("CFBundleVersion"))
+    approved = SUPPORTED_CODEX_RUNTIMES.get(key)
+    if approved is None:
+        raise RuntimeError(f"unsupported Codex runtime source: {key}")
+    resources = source / "Contents" / "Resources"
+    executable = codex_entrypoint(resources)
+    version, digest, desktop_builds = approved
+    if desktop_build not in desktop_builds:
+        raise RuntimeError(f"Codex runtime is not approved for desktop build {desktop_build}")
+    if hashlib.sha256(executable.read_bytes()).hexdigest() != digest:
+        raise RuntimeError("the Codex runtime executable hash is not approved")
+    verify_signed_code(source, OPENAI_DESKTOP_CODE_IDENTIFIER, OPENAI_DISTRIBUTION_TEAM_IDENTIFIER)
+    verify_signed_code(codex_cli_app(resources), "codex", OPENAI_DISTRIBUTION_TEAM_IDENTIFIER)
+    if output([str(executable), "--version"]) != f"codex-cli {version}":
+        raise RuntimeError("the Codex runtime version does not match its approved build")
+    return resources / "codex-cli", version
+
+
+def install_codex_runtime(runtime: Path, resources: Path) -> None:
+    target = resources / "codex-cli"
+    shutil.rmtree(target)
+    run(["ditto", str(runtime), str(target)])
 
 
 def sign_independent_app(
@@ -1627,6 +1667,7 @@ def patch_app(
     allow_untested_source: bool,
     allow_signing_team_change: bool,
     stage: Path | None = None,
+    codex_source: Path | None = None,
 ) -> None:
     """Build the router app for DESTINATION and install it there, or with
     STAGE leave the finished pair in that directory for install_staged."""
@@ -1651,6 +1692,7 @@ def patch_app(
         source_info = plistlib.load(handle)
     source_version = str(source_info.get("CFBundleShortVersionString", "unknown"))
     source_build = str(source_info.get("CFBundleVersion", "unknown"))
+    runtime = validated_codex_runtime(codex_source, source_build) if codex_source is not None else None
     source_asar = source / "Contents" / "Resources" / "app.asar"
     source_asar_hash = hashlib.sha256(source_asar.read_bytes()).hexdigest()
     source_spec = SUPPORTED_BUILDS.get((source_version, source_build), UNTESTED_BUILD)
@@ -1746,6 +1788,8 @@ def patch_app(
 
         # The official binary keeps its own signature beside the router, which
         # finds it as `codex.real` in its own directory.
+        if runtime is not None:
+            install_codex_runtime(runtime[0], resources)
         bundled_codex = codex_entrypoint(resources)
         real_codex = bundled_codex.with_name("codex.real")
         if real_codex.exists():
@@ -1755,6 +1799,11 @@ def patch_app(
         bundled_codex.chmod(0o755)
 
         patch_info_plist(staged_app, original_asar, team_identifier)
+        if runtime is not None:
+            info_path = staged_app / "Contents" / "Info.plist"
+            info = plistlib.loads(info_path.read_bytes())
+            info["CodexMuxRuntimeVersion"] = runtime[1]
+            info_path.write_bytes(plistlib.dumps(info))
         print(f"Signing independent app copy with {signing_identity}…")
         seal_asar_integrity(staged_app, signing_identity)
         sign_independent_app(
@@ -1936,6 +1985,7 @@ def main() -> int:
             args.allow_untested_source,
             args.allow_signing_team_change,
             args.stage,
+            args.codex_source,
         )
     except (RuntimeError, OSError, subprocess.CalledProcessError) as error:
         print(f"patch failed: {error}", file=sys.stderr)

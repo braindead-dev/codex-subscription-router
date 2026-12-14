@@ -35,6 +35,18 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
+    char cli[PATH_MAX];
+    if (snprintf(cli, sizeof(cli),
+                 "%s/../Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+                 directory) >= (int)sizeof(cli)) {
+        fprintf(stderr, "Codex Subscription Router launcher: CLI path is too long\n");
+        return EXIT_FAILURE;
+    }
+    if (setenv("CODEX_CLI_PATH", cli, 1) != 0) {
+        perror("Codex Subscription Router launcher: CODEX_CLI_PATH");
+        return EXIT_FAILURE;
+    }
+
     const char *home = getenv("HOME");
     if (home == NULL || home[0] == '\0') {
         fprintf(stderr, "Codex Subscription Router launcher: HOME is not set\n");
