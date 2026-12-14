@@ -152,6 +152,16 @@ def build_stage(source: Path, app: Path, version: str, build: str, url: str | No
         sys.executable, "scripts/patch_app.py",
         "--source", str(official), "--destination", str(app), "--stage", str(STAGE),
     ]
+    runtime_version = info.get("CodexMuxRuntimeVersion")
+    if runtime_version:
+        runtimes = getattr(load_module(source, "patch_app"), "SUPPORTED_CODEX_RUNTIMES", {})
+        matches = [key for key, approved in runtimes.items() if approved[0] == runtime_version]
+        if len(matches) != 1:
+            raise RuntimeError(f"release cannot preserve Codex runtime {runtime_version}; rebuild with --codex-source")
+        runtime_source = SOURCES / f"ChatGPT-{matches[0][1]}.app"
+        if not runtime_source.is_dir():
+            raise RuntimeError(f"restore the official runtime source before updating: {runtime_source}")
+        command.extend(["--codex-source", str(runtime_source)])
     if info.get("CodexMuxSigningTeamIdentifier") == "adhoc":
         env["CODEX_MUX_SIGNING_IDENTITY"] = "-"
         command.append("--allow-adhoc-signing")

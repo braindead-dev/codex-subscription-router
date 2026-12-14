@@ -88,6 +88,7 @@ type Multiplexer struct {
 	profileMu     sync.Mutex
 	modelsMu      sync.Mutex
 	modelsCache   map[string]modelCatalog
+	modelsVersion string
 	profileClient *http.Client
 	profileCache  map[string]profileCacheEntry
 	now           func() time.Time
@@ -235,6 +236,7 @@ func (m *Multiplexer) initialize(message protocol.Message) {
 		m.write(protocol.Failure(message.ID, -32000, fmt.Sprintf("failed to initialize account pool: %v", firstErr)))
 		return
 	}
+	m.recordModelsVersion(firstResult)
 	m.write(protocol.Success(message.ID, firstResult))
 }
 

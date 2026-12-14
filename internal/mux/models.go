@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -15,7 +17,7 @@ import (
 )
 
 const (
-	modelsURL      = "https://chatgpt.com/backend-api/codex/models?client_version=0.153.0"
+	modelsURL      = "https://chatgpt.com/backend-api/codex/models"
 	modelsCacheTTL = 10 * time.Minute
 	modelsMaxBytes = 4 << 20
 )
@@ -26,6 +28,27 @@ const (
 type modelCatalog struct {
 	names     map[string]string
 	expiresAt time.Time
+}
+
+var codexUserAgentVersion = regexp.MustCompile(`^(?:Codex Desktop|codex_cli_rs|codex)/([0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?)(?: |$)`)
+
+func (m *Multiplexer) recordModelsVersion(result json.RawMessage) {
+	var info struct {
+		UserAgent string `json:"userAgent"`
+	}
+	if json.Unmarshal(result, &info) != nil {
+		return
+	}
+	match := codexUserAgentVersion.FindStringSubmatch(info.UserAgent)
+	if len(match) != 2 {
+		return
+	}
+	m.modelsMu.Lock()
+	defer m.modelsMu.Unlock()
+	if m.modelsVersion != match[1] {
+		m.modelsVersion = match[1]
+		m.modelsCache = make(map[string]modelCatalog)
+	}
 }
 
 type modelsResponse struct {
@@ -39,11 +62,16 @@ func (m *Multiplexer) accountModels(ctx context.Context, account state.Account) 
 	now := time.Now()
 	m.modelsMu.Lock()
 	cached, ok := m.modelsCache[account.ID]
+	version := m.modelsVersion
 	m.modelsMu.Unlock()
 	if ok && now.Before(cached.expiresAt) {
 		return cached.names, cached.names != nil
 	}
-	names, err := fetchAccountModels(ctx, m.profileClient, modelsURL, filepath.Join(account.CodexHome, "auth.json"))
+	if version == "" {
+		return nil, false
+	}
+	endpoint := modelsURL + "?" + url.Values{"client_version": {version}}.Encode()
+	names, err := fetchAccountModels(ctx, m.profileClient, endpoint, filepath.Join(account.CodexHome, "auth.json"))
 	if err != nil {
 		names = nil
 	}
